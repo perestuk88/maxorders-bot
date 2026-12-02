@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import requests
@@ -82,29 +83,80 @@ def max_ssl_verify():
     return _BUNDLE_PATH
 
 
-def send_max(text, token, user_id):
+class MaxApiError(RuntimeError):
+    """Ошибка MAX API. В .status — HTTP-код (None, если ответа не было)."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def permanent(self):
+        """True, если повтор не поможет (например, человек остановил бота)."""
+        return self.status is not None and 400 <= self.status < 500 and self.status not in (401, 408, 429)
+
+
+def max_request(method, path, token, params=None, json=None, timeout=20, retries=2):
+    """Один запрос к MAX API. На 429 («слишком часто») ждёт и повторяет."""
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            response = requests.request(
+                method,
+                f"{API}{path}",
+                headers={"Authorization": token},
+                params=params,
+                json=json,
+                timeout=timeout,
+                verify=max_ssl_verify(),
+            )
+        except requests.RequestException as exc:
+            raise MaxApiError(str(exc)) from exc
+        if response.status_code == 429 and attempt < retries:
+            time.sleep(2 * (attempt + 1))
+            continue
+        if response.status_code != 200:
+            last = MaxApiError(
+                f"MAX ответил {response.status_code}: {response.text[:300]}",
+                response.status_code,
+            )
+            raise last
+        return response.json()
+    raise last  # на всякий случай
+
+
+def send_max(text, token, user_id=None, chat_id=None):
     """Отправляет текст в MAX.
 
     text    — текст сообщения (HTML, не длиннее 4000 символов)
     token   — токен бота из кабинета MAX (заголовок Authorization без Bearer)
-    user_id — числовой id получателя
+    user_id — числовой id получателя (или chat_id — id чата)
     """
-    if not token or not user_id:
+    if not token or not (user_id or chat_id):
         raise ValueError("Не заданы токен MAX или user_id")
 
-    response = requests.post(
-        f"{API}/messages",
-        headers={"Authorization": token},
-        params={"user_id": user_id},
+    params = {"user_id": user_id} if user_id else {"chat_id": chat_id}
+    max_request(
+        "POST",
+        "/messages",
+        token,
+        params=params,
         json={"text": text[:4000], "format": "html"},
-        timeout=20,
-        verify=max_ssl_verify(),
     )
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"MAX ответил {response.status_code}: {response.text[:300]}"
-        )
     return True
+
+
+def get_updates(token, marker=None, limit=100):
+    """Забирает новые события бота (long polling без ожидания).
+
+    Возвращает (список событий, новый marker). Marker нужно сохранить
+    и передать в следующий раз, иначе события придут повторно.
+    """
+    params = {"timeout": 0, "limit": limit}
+    if marker is not None:
+        params["marker"] = marker
+    data = max_request("GET", "/updates", token, params=params, timeout=30)
+    return data.get("updates") or [], data.get("marker")
 
 
 if __name__ == "__main__":

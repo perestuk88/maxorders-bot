@@ -59,6 +59,19 @@ def get_body(msg):
     return text.strip().rstrip("-").strip()
 
 
+def get_raw_text(msg):
+    """Весь текст письма «как есть», вместе с адресами ссылок (нужен для поиска домена сайта)."""
+    parts = []
+    for part in msg.walk():
+        if part.get_content_maintype() != "text":
+            continue
+        payload = part.get_payload(decode=True)
+        if payload is None:
+            continue
+        parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
+    return "\n".join(parts)
+
+
 def is_order_subject(subject, order_subject=None):
     """True, если тема письма похожа на письмо о заказе."""
     needle = (order_subject or DEFAULT_ORDER_SUBJECT).lower()

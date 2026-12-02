@@ -1,6 +1,7 @@
 # Секреты — никогда не отправлять на GitHub
 .env
 settings.json
+state.json
 bot_config.py
 
 # Виртуальное окружение Python
