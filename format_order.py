@@ -1,4 +1,6 @@
-# format_order.py — красиво оформляем заказ для Telegram (HTML-разметка)
+# format_order.py — красиво оформляем заказ для мессенджера (HTML-разметка)
+# Используем только теги, которые понимают и Telegram, и MAX:
+# b, i, u, s, code, pre, a. Других тегов здесь нет.
 import html
 import re
 

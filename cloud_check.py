@@ -1,4 +1,4 @@
-# cloud_check.py — одна проверка почты: новые заказы сразу уходят в Telegram
+# cloud_check.py — одна проверка почты: новые заказы сразу уходят в мессенджер
 # Цикла нет: скрипт отработал и завершился. Так его запускает GitHub Actions.
 # Локально: заполни .env и выполни  python cloud_check.py
 
@@ -21,14 +21,12 @@ from read_orders import (
     is_order_subject,
     mark_seen,
 )
-from send_telegram import send_telegram
-from senders import friendly_error
+from senders import configured_channels, friendly_error, notify
 
+# Почта обязательна. Мессенджеры — по желанию, но нужен хотя бы один.
 REQUIRED = (
     "EMAIL_LOGIN",
     "EMAIL_PASSWORD",
-    "TELEGRAM_TOKEN",
-    "TELEGRAM_CHAT_ID",
 )
 
 
@@ -40,25 +38,37 @@ def load_config():
         print("Локально положи их в файл .env, на GitHub — в Secrets.")
         sys.exit(1)
 
-    return {
+    config = {
         "email_login": os.environ["EMAIL_LOGIN"].strip(),
         "email_password": os.environ["EMAIL_PASSWORD"].strip(),
         "imap_server": (os.getenv("IMAP_SERVER") or "imap.gmail.com").strip(),
-        "telegram_token": os.environ["TELEGRAM_TOKEN"].strip(),
-        "telegram_chat_id": os.environ["TELEGRAM_CHAT_ID"].strip(),
+        "telegram_token": (os.getenv("TELEGRAM_TOKEN") or "").strip(),
+        "telegram_chat_id": (os.getenv("TELEGRAM_CHAT_ID") or "").strip(),
+        "max_token": (os.getenv("MAX_TOKEN") or "").strip(),
+        "max_user_id": (os.getenv("MAX_USER_ID") or "").strip(),
     }
+    if not configured_channels(config):
+        print(
+            "Не настроен ни один мессенджер. Нужны TELEGRAM_TOKEN + TELEGRAM_CHAT_ID "
+            "и/или MAX_TOKEN + MAX_USER_ID."
+        )
+        print("Локально положи их в файл .env, на GitHub — в Secrets.")
+        sys.exit(1)
+    return config
 
 
 def check_once(config):
     """Находит непрочитанные письма с заказами, отправляет их и помечает прочитанными.
 
-    Письмо помечается прочитанным только после успешной отправки в Telegram.
-    Если отправка не удалась, письмо останется непрочитанным и уйдёт в следующий раз.
+    Письмо помечается прочитанным, если хотя бы один мессенджер принял сообщение.
+    Если ни один канал не сработал, письмо останется непрочитанным
+    и уйдёт в следующий раз.
     Возвращает число успешно отправленных заказов.
     """
     secrets = (
-        config["telegram_token"],
-        config["email_password"],
+        config.get("telegram_token") or "",
+        config.get("email_password") or "",
+        config.get("max_token") or "",
     )
 
     print(f"Проверяю почту {config['email_login']} на {config['imap_server']}…")
@@ -87,12 +97,7 @@ def check_once(config):
 
             text = format_order(subject, get_body(msg))
             try:
-                send_telegram(
-                    text,
-                    config["telegram_token"],
-                    config["telegram_chat_id"],
-                    html_mode=True,
-                )
+                notify(text, config, html_mode=True, on_log=print)
             except Exception as exc:
                 print(
                     f"Не удалось отправить заказ «{subject}»: "

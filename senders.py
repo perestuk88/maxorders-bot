@@ -1,19 +1,22 @@
 # senders.py — отправщики уведомлений в мессенджеры.
 #
-# Сейчас подключён только Telegram. Когда появится токен MAX,
-# сюда же добавим функцию send_max и вызов внутри notify().
-# Тогда ядро (чтение почты и оформление заказа) менять не придётся.
+# notify() отправляет заказ во все настроенные каналы (Telegram и/или MAX).
+# Канал используется, только если заполнены его данные.
+# Если хотя бы один канал принял сообщение — считаем отправку успешной.
 
 import re
 
+from send_max import send_max
 from send_telegram import fetch_latest_chat_id, send_telegram
 
 __all__ = [
     "notify",
     "send_telegram",
+    "send_max",
     "fetch_latest_chat_id",
     "hide_secrets",
     "friendly_error",
+    "configured_channels",
 ]
 
 
@@ -40,6 +43,19 @@ def friendly_error(exc, *secrets):
             "\nПохоже, нет связи с Telegram. Если вы в России, включите VPN "
             "на весь компьютер (не только в браузере) и попробуйте снова."
         )
+    elif "platform-api2.max.ru" in low or "platform-api.max.ru" in low:
+        if "certificate" in low or "сертификат" in low or "ssl" in low:
+            text += (
+                "\nPython не доверяет сертификату MAX. "
+                "Проверьте, что в папке проекта есть папка certs/ "
+                "с российскими сертификатами."
+            )
+        else:
+            text += (
+                "\nНет связи с MAX. Если проверка идёт не из России, "
+                "подождите и попробуйте ещё раз. С домашнего компьютера "
+                "обычно доходит."
+            )
     elif "authenticationfailed" in low or "invalid credentials" in low:
         text += (
             "\nПроверьте логин почты и пароль приложения. "
@@ -48,27 +64,71 @@ def friendly_error(exc, *secrets):
     return text
 
 
-def notify(text, config, html_mode=True):
+def configured_channels(config):
+    """Возвращает список настроенных каналов: 'telegram' и/или 'max'."""
+    token = (config.get("telegram_token") or "").strip()
+    chat_id = str(config.get("telegram_chat_id") or "").strip()
+    max_token = (config.get("max_token") or "").strip()
+    max_user_id = str(config.get("max_user_id") or "").strip()
+    channels = []
+    if token and chat_id:
+        channels.append("telegram")
+    if max_token and max_user_id:
+        channels.append("max")
+    return channels
+
+
+def notify(text, config, html_mode=True, on_log=None):
     """Отправляет сообщение во все настроенные мессенджеры.
 
     config — словарь настроек (тот же, что сохраняет окно и читает main.py).
-    Возвращает True, если отправка прошла успешно.
+    on_log — функция для сообщений в журнал (ошибки канала без секретов).
+    Возвращает True, если хотя бы один канал принял сообщение.
+    Если ни один канал не настроен или все ответили ошибкой — исключение.
     """
+    log = on_log or (lambda _msg: None)
+    secrets = (
+        config.get("telegram_token") or "",
+        config.get("email_password") or "",
+        config.get("max_token") or "",
+    )
+
     token = (config.get("telegram_token") or "").strip()
     chat_id = str(config.get("telegram_chat_id") or "").strip()
+    max_token = (config.get("max_token") or "").strip()
+    max_user_id = str(config.get("max_user_id") or "").strip()
 
     sent_any = False
-    if token and chat_id:
-        send_telegram(text, token, chat_id, html_mode=html_mode)
-        sent_any = True
+    errors = []
 
-    # Позже сюда добавим MAX, например:
-    # if config.get("max_token") and config.get("max_user_id"):
-    #     send_max(text, config["max_token"], config["max_user_id"])
-    #     sent_any = True
+    if token and chat_id:
+        try:
+            send_telegram(text, token, chat_id, html_mode=html_mode)
+            sent_any = True
+            log("Отправлено в Telegram")
+        except Exception as exc:
+            msg = "Telegram: " + friendly_error(exc, *secrets)
+            log(msg)
+            errors.append(msg)
+
+    if max_token and max_user_id:
+        try:
+            send_max(text, max_token, max_user_id)
+            sent_any = True
+            log("Отправлено в MAX")
+        except Exception as exc:
+            msg = "MAX: " + friendly_error(exc, *secrets)
+            log(msg)
+            errors.append(msg)
+
+    if not configured_channels(config):
+        raise RuntimeError(
+            "Не настроен ни один мессенджер. "
+            "Заполните Telegram (токен и chat_id) и/или MAX (токен и user_id)."
+        )
 
     if not sent_any:
         raise RuntimeError(
-            "Не настроен ни один мессенджер. Заполните токен и chat_id Telegram."
+            "Не удалось отправить ни в один мессенджер. " + " ".join(errors)
         )
     return True

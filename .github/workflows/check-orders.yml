@@ -31,4 +31,6 @@ jobs:
           IMAP_SERVER: ${{ secrets.IMAP_SERVER }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MAX_TOKEN: ${{ secrets.MAX_TOKEN }}
+          MAX_USER_ID: ${{ secrets.MAX_USER_ID }}
         run: python cloud_check.py
