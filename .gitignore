@@ -1,0 +1,8 @@
+# Секреты — никогда не отправлять на GitHub
+.env
+settings.json
+bot_config.py
+
+# Виртуальное окружение Python
+.venv/
+__pycache__/
